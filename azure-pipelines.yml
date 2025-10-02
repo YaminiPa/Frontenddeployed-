@@ -1,0 +1,71 @@
+trigger:
+- main
+
+pool: selfhostedagent
+
+stages:
+# ----------------------
+# Stage 1: Build
+# ----------------------
+- stage: Build 
+  jobs: 
+  - job: Build
+    steps:
+    # Install npm dependencies
+    - task: Npm@1
+      inputs:
+        command: 'install'
+
+    # Run React build
+    - task: Npm@1
+      inputs:
+        command: 'custom'
+        customCommand: 'run build'
+
+    # Copy build folder to artifact staging directory
+    - task: CopyFiles@2
+      inputs:
+        SourceFolder: '$(System.DefaultWorkingDirectory)/build'
+        Contents: '**'
+        TargetFolder: '$(Build.ArtifactStagingDirectory)/build'
+      displayName: 'Copy React build to Artifact Staging'
+
+    # Publish build artifact
+    - task: PublishBuildArtifacts@1
+      inputs:
+        PathtoPublish: '$(Build.ArtifactStagingDirectory)/build'
+        ArtifactName: 'drop'
+        publishLocation: 'Container'
+      displayName: 'Publish Build Artifact'
+
+# ----------------------
+# Stage 2: Deploy
+# ----------------------
+- stage: Deploy
+  dependsOn: Build
+  jobs:
+  - job: Deploy
+    steps:
+    # Download the artifact 'drop' from Build stage
+    - download: current
+      artifact: drop
+
+    # Copy files to VM over SSH
+    - task: CopyFilesOverSSH@0
+      inputs:
+        sshEndpoint: 'sshconnection'
+        sourceFolder: '$(Pipeline.Workspace)/drop'
+        contents: '**'
+        targetFolder: '/var/www/html'
+        cleanTargetFolder: true
+        readyTimeout: '20000'
+      displayName: 'Copy React build to VM'
+
+    # Restart Nginx on VM
+    - task: SSH@0
+      inputs:
+        sshEndpoint: 'sshconnection'
+        runOptions: 'inline'
+        inline: 'sudo systemctl restart nginx'
+        readyTimeout: '20000'
+      displayName: 'Restart Nginx'
